@@ -57,16 +57,40 @@ mod tests {
         for provider in SearchProvider::ALL {
             let url = provider.build_query_url("gatos e cães").unwrap();
             assert_eq!(url.scheme(), "https");
-            assert_eq!(url.query_pairs().find(|(key, _)| key == "q").unwrap().1, "gatos e cães");
+            assert_eq!(
+                url.query_pairs().find(|(key, _)| key == "q").unwrap().1,
+                "gatos e cães"
+            );
         }
-        assert_eq!(SearchProvider::DuckDuckGo.build_query_url("x").unwrap().host_str(), Some("duckduckgo.com"));
-        assert_eq!(SearchProvider::Bing.build_query_url("x").unwrap().host_str(), Some("www.bing.com"));
+        assert_eq!(
+            SearchProvider::DuckDuckGo
+                .build_query_url("x")
+                .unwrap()
+                .host_str(),
+            Some("duckduckgo.com")
+        );
+        assert_eq!(
+            SearchProvider::Bing
+                .build_query_url("x")
+                .unwrap()
+                .host_str(),
+            Some("www.bing.com")
+        );
     }
 
     #[test]
     fn rejects_invalid_queries() {
-        assert_eq!(SearchProvider::DuckDuckGo.build_query_url(" \n "), Err(NavigationError::Empty));
-        assert_eq!(SearchProvider::Bing.build_query_url("a\nb"), Err(NavigationError::ControlCharacters));
-        assert_eq!(SearchProvider::Bing.build_query_url(&"a".repeat(MAX_URL_LEN + 1)), Err(NavigationError::TooLong));
+        assert_eq!(
+            SearchProvider::DuckDuckGo.build_query_url(" \n "),
+            Err(NavigationError::Empty)
+        );
+        assert_eq!(
+            SearchProvider::Bing.build_query_url("a\nb"),
+            Err(NavigationError::ControlCharacters)
+        );
+        assert_eq!(
+            SearchProvider::Bing.build_query_url(&"a".repeat(MAX_URL_LEN + 1)),
+            Err(NavigationError::TooLong)
+        );
     }
 }
