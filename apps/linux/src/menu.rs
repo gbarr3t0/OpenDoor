@@ -21,12 +21,13 @@ pub fn build_menu_button(window: &gtk::ApplicationWindow) -> gtk::MenuButton {
         .build();
 
     let usage_item = menu_item("Uso de recursos…");
+    let settings_item = menu_item("Configurações…");
     let about_item = menu_item("Sobre o OpenDoor…");
     items.append(&usage_item);
+    items.append(&settings_item);
     items.append(&about_item);
     popover.set_child(Some(&items));
 
-    // Referências fracas para não criar ciclos janela <-> menu.
     let parent = window.downgrade();
     let popover_weak = popover.downgrade();
     usage_item.connect_clicked(move |_| {
@@ -35,6 +36,17 @@ pub fn build_menu_button(window: &gtk::ApplicationWindow) -> gtk::MenuButton {
         }
         if let Some(parent) = parent.upgrade() {
             show_usage_window(&parent);
+        }
+    });
+
+    let parent = window.downgrade();
+    let popover_weak = popover.downgrade();
+    settings_item.connect_clicked(move |_| {
+        if let Some(popover) = popover_weak.upgrade() {
+            popover.popdown();
+        }
+        if let Some(parent) = parent.upgrade() {
+            show_settings_window(&parent);
         }
     });
 
@@ -77,7 +89,47 @@ fn content_box() -> gtk::Box {
         .build()
 }
 
-/// Janela com medição ao vivo. O temporizador só roda enquanto ela está aberta.
+fn show_settings_window(parent: &gtk::ApplicationWindow) {
+    let window = gtk::Window::builder()
+        .title("Configurações")
+        .transient_for(parent)
+        .default_width(420)
+        .default_height(260)
+        .build();
+
+    let content = content_box();
+    let title = gtk::Label::new(Some("Configurações locais"));
+    title.add_css_class("heading");
+
+    let search_opt = gtk::CheckButton::with_label("Usar busca pública do DuckDuckGo sem login");
+    let strict_opt = gtk::CheckButton::with_label("Modo de segurança estrita");
+    let eggs_opt = gtk::CheckButton::with_label("Permitir easter eggs no campo de endereço");
+
+    search_opt.set_active(true);
+    strict_opt.set_active(true);
+    eggs_opt.set_active(true);
+
+    let note = gtk::Label::builder()
+        .wrap(true)
+        .max_width_chars(46)
+        .xalign(0.0)
+        .label(
+            "Estas opções ficam no próprio aparelho e não enviam dados para um backend. \
+             Para uma busca de internet real, o app usa a URL pública do DuckDuckGo. \
+             Nenhuma chave, login ou API paga é exigida.",
+        )
+        .build();
+    note.add_css_class("dim-label");
+
+    content.append(&title);
+    content.append(&search_opt);
+    content.append(&strict_opt);
+    content.append(&eggs_opt);
+    content.append(&note);
+    window.set_child(Some(&content));
+    window.present();
+}
+
 fn show_usage_window(parent: &gtk::ApplicationWindow) {
     let window = gtk::Window::builder()
         .title("Uso de recursos")
@@ -179,3 +231,4 @@ fn show_about_window(parent: &gtk::ApplicationWindow) {
     window.set_child(Some(&content));
     window.present();
 }
+
