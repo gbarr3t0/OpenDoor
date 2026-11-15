@@ -22,11 +22,21 @@ impl SearchProvider {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct BrowserSettings {
     pub search_provider: SearchProvider,
-    /// JavaScript control is wired to WebKit settings by the GTK app.
     pub javascript_enabled: bool,
+    pub private_mode: bool,
+}
+
+impl Default for BrowserSettings {
+    fn default() -> Self {
+        Self {
+            search_provider: SearchProvider::DuckDuckGo,
+            javascript_enabled: true,
+            private_mode: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -134,10 +144,7 @@ impl BrowserSession {
     }
 
     pub fn add_history(&mut self, url: &str) {
-        if url.is_empty() {
-            return;
-        }
-        if self.history.front().is_some_and(|item| item == url) {
+        if url.is_empty() || self.history.front().is_some_and(|item| item == url) {
             return;
         }
         self.history.push_front(url.to_string());
@@ -175,14 +182,15 @@ mod tests {
     }
 
     #[test]
-    fn closing_tab_keeps_active_index_valid() {
+    fn closing_tabs_keeps_active_index_valid() {
         let mut session = BrowserSession::new();
         session.add_tab("https://one.example");
         session.add_tab("https://two.example");
+        session.add_tab("https://three.example");
         assert_eq!(session.close_tab(2), Some(1));
         assert_eq!(session.tabs.len(), 2);
         assert_eq!(session.close_tab(0), Some(0));
-        assert_eq!(session.current_url(), Some("https://one.example"));
+        assert_eq!(session.current_url(), Some("https://two.example"));
     }
 
     #[test]

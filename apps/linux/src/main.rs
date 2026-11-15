@@ -1,22 +1,17 @@
-//! Protótipo Linux do OpenDoor: janela GTK 4 com uma WebView do WebKitGTK.
+//! Protótipo Linux do OpenDoor: navegador GTK 4 com WebView do WebKitGTK.
 //!
-//! Experimental e não auditado. Decisões de segurança deste arquivo:
-//!
-//! * A sessão de rede é efêmera: nada é gravado em disco.
-//! * Erros de certificado TLS bloqueiam a carga; nunca é criada exceção.
-//! * Toda navegação passa por `validate_navigation_url` (só http/https).
-//! * Pop-ups e pedidos de permissão são negados.
-//! * Conteúdo que o WebKit não exibe é bloqueado em vez de virar download.
+//! Experimental e não auditado. A sessão de rede é efêmera; TLS inválido,
+//! esquemas fora de HTTP(S), permissões e pop-ups são bloqueados.
 
+mod browser_state;
 mod menu;
 mod usage;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use opendoor_core::{
-    build_duckduckgo_search_url, resolve_address_bar_input, validate_navigation_url,
-};
+use browser_state::BrowserSession;
+use opendoor_core::{resolve_address_bar_input, validate_navigation_url};
 use webkit6::gtk::{self, glib, pango};
 use webkit6::prelude::*;
 use webkit6::{
@@ -25,10 +20,10 @@ use webkit6::{
 };
 
 const APP_ID: &str = "io.github.gbarr3t0.OpenDoor";
-const HINT: &str = "Digite um endereço, como exemplo.org, e pressione Enter. Sem http:// ou https://, usa https://.";
+const HINT: &str = "Digite um endereço ou termo para pesquisar. A pesquisa abre o DuckDuckGo.";
 const EASTER_EGG_HTML: &str = include_str!("../resources/index.html");
+const HOME_URL: &str = "https://duckduckgo.com/";
 
-/// Widgets que precisam ser atualizados a partir de vários sinais.
 #[derive(Clone)]
 struct Ui {
     entry: gtk::Entry,
@@ -73,14 +68,14 @@ fn build_ui(app: &gtk::Application) {
         .default_height(700)
         .build();
 
-    // Sessão efêmera: sem cookies, cache ou histórico persistentes.
-    let session = NetworkSession::new_ephemeral();
-    let webview = WebView::builder()
-        .network_session(&session)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-    harden_settings(&webview);
+    // Uma sessão WebKit efêmera compartilhada pelas abas normais.
+    let network = NetworkSession::new_ephemeral();
+    let state = Rc::new(RefCell::new(BrowserSession::new()));
+    let notebook = gtk::Notebook::new();
+    notebook.set_scrollable(true);
+    notebook.set_show_border(false);
+    notebook.set_hexpand(true);
+    notebook.set_vexpand(true);
 
     let back = gtk::Button::from_icon_name("go-previous-symbolic");
     back.set_tooltip_text(Some("Voltar"));
@@ -90,24 +85,25 @@ fn build_ui(app: &gtk::Application) {
     reload.set_tooltip_text(Some("Recarregar"));
     let stop = gtk::Button::from_icon_name("process-stop-symbolic");
     stop.set_tooltip_text(Some("Parar carregamento"));
+    let new_tab = gtk::Button::with_label("+");
+    new_tab.set_tooltip_text(Some("Nova aba"));
 
     let entry = gtk::Entry::builder()
         .hexpand(true)
-        .placeholder_text("exemplo.org")
+        .placeholder_text("Endereço ou pesquisa")
         .input_purpose(gtk::InputPurpose::Url)
-        .tooltip_text("Endereço")
+        .tooltip_text("DuckDuckGo é usado para pesquisas")
         .build();
 
+    let history_button = gtk::Button::with_label("Histórico");
+    let bookmarks_button = gtk::Button::with_label("Favoritos");
+    let bookmark_button = gtk::Button::with_label("☆");
+    bookmark_button.set_tooltip_text(Some("Adicionar favorito"));
+    let settings_button = gtk::Button::with_label("Configurações");
     let menu_button = menu::build_menu_button(&window);
-
-    for button in [&back, &forward, &reload, &stop] {
-        button.add_css_class("flat");
-        button.add_css_class("opendoor-tool");
-    }
 
     let progress = gtk::ProgressBar::new();
     progress.set_visible(false);
-
     let status = gtk::Label::builder()
         .label(HINT)
         .xalign(0.0)
@@ -117,7 +113,6 @@ fn build_ui(app: &gtk::Application) {
         .margin_top(4)
         .margin_bottom(4)
         .build();
-
     let ui = Ui {
         entry: entry.clone(),
         back: back.clone(),
@@ -127,40 +122,392 @@ fn build_ui(app: &gtk::Application) {
         progress: progress.clone(),
         status,
     };
-    ui.refresh(&webview);
+
+    for button in [&back, &forward, &reload, &stop, &new_tab, &history_button,
+        &bookmarks_button, &bookmark_button, &settings_button]
+    {
+        button.add_css_class("flat");
+    }
 
     let toolbar = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
-        .spacing(6)
+        .spacing(4)
         .margin_start(6)
         .margin_end(6)
         .margin_top(6)
         .margin_bottom(6)
         .build();
-    toolbar.append(&back);
-    toolbar.append(&forward);
-    toolbar.append(&reload);
-    toolbar.append(&stop);
+    for child in [&back, &forward, &reload, &stop] {
+        toolbar.append(child);
+    }
     toolbar.append(&entry);
+    toolbar.append(&new_tab);
+    toolbar.append(&history_button);
+    toolbar.append(&bookmarks_button);
+    toolbar.append(&bookmark_button);
+    toolbar.append(&settings_button);
     toolbar.append(&menu_button);
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.append(&toolbar);
     root.append(&progress);
-    root.append(&webview);
+    root.append(&notebook);
+    root.append(&ui.status);
     window.set_child(Some(&root));
 
-    connect_controls(&webview, &ui);
-    connect_security_handlers(&webview, &ui);
-    connect_status_handlers(&webview, &ui, &window);
+    add_browser_tab(&notebook, &network, &state, &ui, &window, HOME_URL);
+    connect_controls(
+        &notebook,
+        &network,
+        &state,
+        &ui,
+        &window,
+        &new_tab,
+        &history_button,
+        &bookmarks_button,
+        &bookmark_button,
+        &settings_button,
+    );
+    let state_switch = state.clone();
+    let ui_switch = ui.clone();
+    let window_weak = window.downgrade();
+    notebook.connect_switch_page(move |notebook, _page, page_num| {
+        state_switch.borrow_mut().activate_tab(page_num as usize);
+        if let Some(view) = current_view(notebook) {
+            ui_switch.entry.set_text(&view.uri().unwrap_or_default());
+            ui_switch.refresh(&view);
+            let title = view.title().unwrap_or_else(|| "OpenDoor".into());
+            if let Some(window) = window_weak.upgrade() {
+                window.set_title(Some(&format!("{title} — OpenDoor")));
+            }
+        }
+    });
 
     window.present();
     entry.grab_focus();
 }
 
-/// Ajustes conservadores nas configurações da WebView.
+fn current_view(notebook: &gtk::Notebook) -> Option<WebView> {
+    let page = notebook.current_page();
+    (page >= 0)
+        .then(|| notebook.nth_page(Some(page as u32)))
+        .flatten()
+        .and_then(|widget| widget.downcast::<WebView>().ok())
+}
+
+fn add_browser_tab(
+    notebook: &gtk::Notebook,
+    network: &NetworkSession,
+    state: &Rc<RefCell<BrowserSession>>,
+    ui: &Ui,
+    window: &gtk::ApplicationWindow,
+    url: &str,
+) {
+    if state.borrow().tabs.len() >= BrowserSession::MAX_TABS {
+        ui.set_status("Limite de 8 abas atingido.");
+        return;
+    }
+    let id = state.borrow_mut().add_tab(url).expect("limite conferido");
+    let view = WebView::builder()
+        .network_session(network)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    harden_settings(&view);
+
+    let tab_title = gtk::Label::new(Some(&format!("Aba {id}")));
+    let close = gtk::Button::with_label("×");
+    close.set_tooltip_text(Some("Fechar aba"));
+    close.add_css_class("flat");
+    let tab_label = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    tab_label.append(&tab_title);
+    tab_label.append(&close);
+    let page = notebook.append_page(&view, Some(&tab_label));
+    notebook.set_current_page(Some(page));
+
+    connect_security_handlers(&view, ui);
+    connect_status_handlers(&view, notebook, state, ui, window);
+
+    let notebook_weak = notebook.downgrade();
+    let state_close = state.clone();
+    let network_close = network.clone();
+    let ui_close = ui.clone();
+    let window_weak = window.downgrade();
+    close.connect_clicked(move |_| {
+        let Some(notebook) = notebook_weak.upgrade() else {
+            return;
+        };
+        let page = notebook.page_num(&view);
+        if page < 0 {
+            return;
+        }
+        state_close.borrow_mut().close_tab(page as usize);
+        notebook.remove_page(Some(page as u32));
+        if notebook.n_pages() == 0 {
+            if let Some(window) = window_weak.upgrade() {
+                add_browser_tab(
+                    &notebook,
+                    &network_close,
+                    &state_close,
+                    &ui_close,
+                    &window,
+                    HOME_URL,
+                );
+            }
+        } else {
+            let active = notebook.current_page().max(0) as usize;
+            state_close.borrow_mut().activate_tab(active);
+            if let Some(view) = current_view(&notebook) {
+                ui_close.entry.set_text(&view.uri().unwrap_or_default());
+                ui_close.refresh(&view);
+            }
+        }
+    });
+
+    view.load_uri(url);
+    ui.entry.set_text(url);
+    ui.refresh(&view);
+}
+
+fn connect_controls(
+    notebook: &gtk::Notebook,
+    network: &NetworkSession,
+    state: &Rc<RefCell<BrowserSession>>,
+    ui: &Ui,
+    window: &gtk::ApplicationWindow,
+    new_tab: &gtk::Button,
+    history_button: &gtk::Button,
+    bookmarks_button: &gtk::Button,
+    bookmark_button: &gtk::Button,
+    settings_button: &gtk::Button,
+) {
+    let weak = notebook.downgrade();
+    let network = network.clone();
+    let state_new = state.clone();
+    let ui_new = ui.clone();
+    let window_weak = window.downgrade();
+    new_tab.connect_clicked(move |_| {
+        if let (Some(notebook), Some(window)) = (weak.upgrade(), window_weak.upgrade()) {
+            add_browser_tab(&notebook, &network, &state_new, &ui_new, &window, HOME_URL);
+        }
+    });
+
+    let weak = notebook.downgrade();
+    let ui_back = ui.clone();
+    ui.back.connect_clicked(move |_| {
+        if let Some(view) = weak.upgrade().as_ref().and_then(current_view) {
+            view.go_back();
+            ui_back.refresh(&view);
+        }
+    });
+    let weak = notebook.downgrade();
+    let ui_forward = ui.clone();
+    ui.forward.connect_clicked(move |_| {
+        if let Some(view) = weak.upgrade().as_ref().and_then(current_view) {
+            view.go_forward();
+            ui_forward.refresh(&view);
+        }
+    });
+    let weak = notebook.downgrade();
+    ui.reload.connect_clicked(move |_| {
+        if let Some(view) = weak.upgrade().as_ref().and_then(current_view) {
+            view.reload();
+        }
+    });
+    let weak = notebook.downgrade();
+    ui.stop.connect_clicked(move |_| {
+        if let Some(view) = weak.upgrade().as_ref().and_then(current_view) {
+            view.stop_loading();
+        }
+    });
+
+    let weak = notebook.downgrade();
+    let ui_entry = ui.clone();
+    let state_entry = state.clone();
+    ui.entry.connect_activate(move |entry| {
+        let Some(notebook) = weak.upgrade() else { return };
+        let Some(view) = current_view(&notebook) else { return };
+        let input = entry.text();
+        match resolve_address_bar_input(input.as_str()) {
+            Ok(url) => {
+                ui_entry.set_status("Carregando…");
+                view.load_uri(url.as_str());
+            }
+            Err(opendoor_core::NavigationError::NotAnAddress) => {
+                let provider = state_entry.borrow().settings.search_provider;
+                match provider.build_query_url(input.as_str()) {
+                    Ok(url) => {
+                        ui_entry.set_status(&format!("Pesquisando com {}…", provider.label()));
+                        view.load_uri(&url);
+                    }
+                    Err(error) => ui_entry.set_status(&error.to_string()),
+                }
+            }
+            Err(error) => ui_entry.set_status(&error.to_string()),
+        }
+    });
+
+    let state_history = state.clone();
+    let weak = notebook.downgrade();
+    let window_weak = window.downgrade();
+    let ui_history = ui.clone();
+    history_button.connect_clicked(move |_| {
+        let (Some(notebook), Some(window)) = (weak.upgrade(), window_weak.upgrade()) else { return };
+        let entries = state_history.borrow().history.iter().map(|url| (url.clone(), url.clone())).collect();
+        show_entry_window(&window, "Histórico (sessão atual)", entries, &notebook, &ui_history);
+    });
+
+    let state_bookmarks = state.clone();
+    let weak = notebook.downgrade();
+    let window_weak = window.downgrade();
+    let ui_bookmarks = ui.clone();
+    bookmarks_button.connect_clicked(move |_| {
+        let (Some(notebook), Some(window)) = (weak.upgrade(), window_weak.upgrade()) else { return };
+        let entries = state_bookmarks.borrow().bookmarks.iter()
+            .map(|bookmark| (bookmark.title.clone(), bookmark.url.clone())).collect();
+        show_entry_window(&window, "Favoritos", entries, &notebook, &ui_bookmarks);
+    });
+
+    let state_add = state.clone();
+    let weak = notebook.downgrade();
+    let ui_add = ui.clone();
+    bookmark_button.connect_clicked(move |_| {
+        let Some(view) = weak.upgrade().as_ref().and_then(current_view) else { return };
+        let Some(url) = view.uri() else { return };
+        let title = view.title().map(|title| title.to_string()).unwrap_or_else(|| url.to_string());
+        if state_add.borrow_mut().add_bookmark(&title, &url) {
+            ui_add.set_status("Favorito adicionado.");
+        } else {
+            ui_add.set_status("Este endereço já está nos favoritos.");
+        }
+    });
+
+    let weak = notebook.downgrade();
+    let state_settings = state.clone();
+    let window_weak = window.downgrade();
+    settings_button.connect_clicked(move |_| {
+        if let (Some(notebook), Some(window)) = (weak.upgrade(), window_weak.upgrade()) {
+            show_settings_window(&window, &notebook, &state_settings);
+        }
+    });
+}
+
+fn show_entry_window(
+    parent: &gtk::ApplicationWindow,
+    title: &str,
+    entries: Vec<(String, String)>,
+    notebook: &gtk::Notebook,
+    ui: &Ui,
+) {
+    let window = gtk::Window::builder()
+        .title(title)
+        .transient_for(parent)
+        .default_width(520)
+        .default_height(420)
+        .build();
+    let list = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(4)
+        .margin_start(12)
+        .margin_end(12)
+        .margin_top(12)
+        .margin_bottom(12)
+        .build();
+    if entries.is_empty() {
+        list.append(&gtk::Label::new(Some("Nada por aqui ainda.")));
+    }
+    for (label, url) in entries {
+        let button = gtk::Button::with_label(&format!("{label}\n{url}"));
+        button.set_halign(gtk::Align::Fill);
+        button.add_css_class("flat");
+        let weak_notebook = notebook.downgrade();
+        let ui = ui.clone();
+        let weak_window = window.downgrade();
+        button.connect_clicked(move |_| {
+            if let Some(notebook) = weak_notebook.upgrade() {
+                if let Some(view) = current_view(&notebook) {
+                    view.load_uri(&url);
+                    ui.set_status("Carregando…");
+                }
+            }
+            if let Some(window) = weak_window.upgrade() {
+                window.close();
+            }
+        });
+        list.append(&button);
+    }
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&list)
+        .vexpand(true)
+        .build();
+    window.set_child(Some(&scroll));
+    window.present();
+}
+
+fn show_settings_window(
+    parent: &gtk::ApplicationWindow,
+    notebook: &gtk::Notebook,
+    state: &Rc<RefCell<BrowserSession>>,
+) {
+    let window = gtk::Window::builder()
+        .title("Configurações")
+        .transient_for(parent)
+        .default_width(460)
+        .build();
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(10)
+        .margin_start(16)
+        .margin_end(16)
+        .margin_top(16)
+        .margin_bottom(16)
+        .build();
+    let search = gtk::Label::builder()
+        .label(format!("Pesquisa: {}", state.borrow().settings.search_provider.label()))
+        .xalign(0.0)
+        .wrap(true)
+        .build();
+    content.append(&search);
+
+    let javascript = gtk::CheckButton::with_label("Permitir JavaScript");
+    javascript.set_active(state.borrow().settings.javascript_enabled);
+    let weak_notebook = notebook.downgrade();
+    let state_js = state.clone();
+    javascript.connect_toggled(move |check| {
+        let enabled = check.is_active();
+        state_js.borrow_mut().settings.javascript_enabled = enabled;
+        if let Some(notebook) = weak_notebook.upgrade() {
+            for index in 0..notebook.n_pages() {
+                if let Some(view) = notebook.nth_page(Some(index)).and_then(|page| page.downcast::<WebView>().ok()) {
+                    if let Some(settings) = WebViewExt::settings(&view) {
+                        settings.set_enable_javascript(enabled);
+                    }
+                }
+            }
+        }
+    });
+    content.append(&javascript);
+
+    let private = gtk::CheckButton::with_label("Não registrar histórico nesta sessão");
+    private.set_active(state.borrow().settings.private_mode);
+    let state_private = state.clone();
+    private.connect_toggled(move |check| {
+        state_private.borrow_mut().settings.private_mode = check.is_active();
+    });
+    content.append(&private);
+
+    let tor = gtk::Label::builder()
+        .label("Rede Tor: ainda não implementada. Nenhum tráfego está sendo roteado pelo Tor.")
+        .xalign(0.0)
+        .wrap(true)
+        .build();
+    tor.add_css_class("dim-label");
+    content.append(&tor);
+    window.set_child(Some(&content));
+    window.present();
+}
+
 fn harden_settings(webview: &WebView) {
-    // Chamada qualificada: `WidgetExt` também tem um método `settings`.
     if let Some(settings) = WebViewExt::settings(webview) {
         settings.set_allow_file_access_from_file_urls(false);
         settings.set_allow_universal_access_from_file_urls(false);
@@ -169,56 +516,10 @@ fn harden_settings(webview: &WebView) {
     }
 }
 
-/// Ovo de Páscoa: só muda a mensagem de status; não navega nem envia nada.
 fn is_easter_egg(_input: &str) -> bool {
     false
 }
 
-/// Botões e barra de endereço.
-fn connect_controls(webview: &WebView, ui: &Ui) {
-    let view = webview.clone();
-    ui.back.connect_clicked(move |_| view.go_back());
-
-    let view = webview.clone();
-    ui.forward.connect_clicked(move |_| view.go_forward());
-
-    let view = webview.clone();
-    ui.reload.connect_clicked(move |_| view.reload());
-
-    let view = webview.clone();
-    ui.stop.connect_clicked(move |_| view.stop_loading());
-
-    let view = webview.clone();
-    let ui = ui.clone();
-    let entry = ui.entry.clone();
-    entry.connect_activate(move |entry| {
-        let text = entry.text();
-        if is_easter_egg(text.as_str()) {
-            entry.set_text("");
-            ui.set_status("Página inicial do OpenDoor.");
-            view.load_html(EASTER_EGG_HTML, None);
-            return;
-        }
-        match resolve_address_bar_input(text.as_str()) {
-            Ok(url) => {
-                ui.set_status("Carregando…");
-                view.load_uri(url.as_str());
-            }
-            Err(opendoor_core::NavigationError::NotAnAddress) => {
-                match build_duckduckgo_search_url(text.as_str()) {
-                    Ok(search_url) => {
-                        ui.set_status("Buscando no DuckDuckGo…");
-                        view.load_uri(search_url.as_str());
-                    }
-                    Err(error) => ui.set_status(&error.to_string()),
-                }
-            }
-            Err(error) => ui.set_status(&error.to_string()),
-        }
-    });
-}
-
-/// Políticas de navegação, permissões, pop-ups e erros de certificado.
 fn connect_security_handlers(webview: &WebView, ui: &Ui) {
     let ui_policy = ui.clone();
     webview.connect_decide_policy(move |_, decision, kind| {
@@ -228,8 +529,7 @@ fn connect_security_handlers(webview: &WebView, ui: &Ui) {
                     decision.use_();
                 } else {
                     decision.ignore();
-                    ui_policy
-                        .set_status("Navegação bloqueada: só http:// e https:// são permitidos.");
+                    ui_policy.set_status("Navegação bloqueada: só http:// e https:// são permitidos.");
                 }
             }
             PolicyDecisionType::Response => {
@@ -237,9 +537,7 @@ fn connect_security_handlers(webview: &WebView, ui: &Ui) {
                     decision.use_();
                 } else {
                     decision.ignore();
-                    ui_policy.set_status(
-                        "Conteúdo bloqueado: tipo não exibível (downloads não estão implementados).",
-                    );
+                    ui_policy.set_status("Conteúdo bloqueado: tipo não exibível (downloads não estão implementados).");
                 }
             }
             _ => {
@@ -249,14 +547,12 @@ fn connect_security_handlers(webview: &WebView, ui: &Ui) {
         }
         true
     });
-
     let ui_permission = ui.clone();
     webview.connect_permission_request(move |_, request| {
         request.deny();
         ui_permission.set_status("Pedido de permissão negado (não há fluxo de consentimento).");
         true
     });
-
     let ui_popup = ui.clone();
     webview.connect_create(move |_, _| {
         ui_popup.set_status("Nova janela bloqueada.");
@@ -264,26 +560,53 @@ fn connect_security_handlers(webview: &WebView, ui: &Ui) {
     });
 }
 
-/// Estado de carregamento, erros e título da janela.
-fn connect_status_handlers(webview: &WebView, ui: &Ui, window: &gtk::ApplicationWindow) {
+fn connect_status_handlers(
+    webview: &WebView,
+    notebook: &gtk::Notebook,
+    state: &Rc<RefCell<BrowserSession>>,
+    ui: &Ui,
+    window: &gtk::ApplicationWindow,
+) {
     let failed = Rc::new(Cell::new(false));
-
     let ui_load = ui.clone();
     let failed_load = failed.clone();
+    let state_load = state.clone();
+    let notebook_weak = notebook.downgrade();
     webview.connect_load_changed(move |view, event| {
         match event {
             LoadEvent::Started => {
                 failed_load.set(false);
-                ui_load.set_status("Carregando…");
+                if let Some(notebook) = notebook_weak.upgrade() {
+                    if notebook.page_num(view) == notebook.current_page() {
+                        ui_load.set_status("Carregando…");
+                    }
+                }
             }
-            LoadEvent::Finished if !failed_load.get() => ui_load.set_status("Pronto."),
+            LoadEvent::Finished if !failed_load.get() => {
+                let uri = view.uri().unwrap_or_default();
+                if let Some(notebook) = notebook_weak.upgrade() {
+                    let page = notebook.page_num(view);
+                    if page >= 0 {
+                        let mut state = state_load.borrow_mut();
+                        state.set_tab_url(page as usize, &uri);
+                        if !state.settings.private_mode {
+                            state.add_history(&uri);
+                        }
+                    }
+                    if notebook.page_num(view) == notebook.current_page() {
+                        ui_load.set_status("Pronto.");
+                    }
+                }
+            }
             _ => {}
         }
-        ui_load.refresh(view);
+        if let Some(notebook) = notebook_weak.upgrade() {
+            if notebook.page_num(view) == notebook.current_page() {
+                ui_load.refresh(view);
+            }
+        }
     });
 
-    // Erro de certificado: bloqueia e informa. Nunca cria exceção.
-    // Retornar `true` evita que `load-failed` sobrescreva esta mensagem.
     let ui_tls = ui.clone();
     let failed_tls = failed.clone();
     webview.connect_load_failed_with_tls_errors(move |_, _uri, _certificate, _flags| {
@@ -291,7 +614,6 @@ fn connect_status_handlers(webview: &WebView, ui: &Ui, window: &gtk::Application
         ui_tls.set_status("Conexão bloqueada: o certificado TLS não pôde ser validado.");
         true
     });
-
     let ui_failed = ui.clone();
     let failed_other = failed;
     webview.connect_load_failed(move |_, _event, _uri, error| {
@@ -299,44 +621,67 @@ fn connect_status_handlers(webview: &WebView, ui: &Ui, window: &gtk::Application
         ui_failed.set_status(&format!("Falha ao carregar: {}", error.message()));
         false
     });
-
     let ui_crash = ui.clone();
     webview.connect_web_process_terminated(move |_, _reason| {
         ui_crash.set_status("O processo da página terminou inesperadamente.");
     });
 
     let ui_uri = ui.clone();
+    let state_uri = state.clone();
+    let notebook_weak = notebook.downgrade();
     webview.connect_uri_notify(move |view| {
         if let Some(uri) = view.uri() {
-            ui_uri.entry.set_text(&uri);
+            if let Some(notebook) = notebook_weak.upgrade() {
+                let page = notebook.page_num(view);
+                if page >= 0 {
+                    state_uri.borrow_mut().set_tab_url(page as usize, &uri);
+                }
+                if page == notebook.current_page() {
+                    ui_uri.entry.set_text(&uri);
+                    ui_uri.refresh(view);
+                }
+            }
         }
-        ui_uri.refresh(view);
     });
 
     let ui_progress = ui.clone();
-    webview.connect_estimated_load_progress_notify(move |view| ui_progress.refresh(view));
-
+    let notebook_weak = notebook.downgrade();
+    webview.connect_estimated_load_progress_notify(move |view| {
+        if notebook_weak.upgrade().is_some_and(|notebook| notebook.page_num(view) == notebook.current_page()) {
+            ui_progress.refresh(view);
+        }
+    });
     let ui_loading = ui.clone();
-    webview.connect_is_loading_notify(move |view| ui_loading.refresh(view));
+    let notebook_weak = notebook.downgrade();
+    webview.connect_is_loading_notify(move |view| {
+        if notebook_weak.upgrade().is_some_and(|notebook| notebook.page_num(view) == notebook.current_page()) {
+            ui_loading.refresh(view);
+        }
+    });
 
-    // Referência fraca para não criar ciclo janela -> WebView -> janela.
     let window_weak = window.downgrade();
+    let notebook_weak = notebook.downgrade();
+    let state_title = state.clone();
     webview.connect_title_notify(move |view| {
-        if let Some(window) = window_weak.upgrade() {
-            let title = view
-                .title()
-                .map(|title| title.to_string())
-                .filter(|title| !title.is_empty());
-            match title {
-                Some(title) => window.set_title(Some(&format!("{title} — OpenDoor"))),
-                None => window.set_title(Some("OpenDoor")),
+        let Some(notebook) = notebook_weak.upgrade() else { return };
+        let page = notebook.page_num(view);
+        if page >= 0 {
+            if let Some(title) = view.title() {
+                state_title.borrow_mut().set_tab_title(page as usize, &title);
+            }
+        }
+        if page == notebook.current_page() {
+            if let Some(window) = window_weak.upgrade() {
+                let title = view.title().map(|title| title.to_string()).filter(|title| !title.is_empty());
+                match title {
+                    Some(title) => window.set_title(Some(&format!("{title} — OpenDoor"))),
+                    None => window.set_title(Some("OpenDoor")),
+                }
             }
         }
     });
 }
 
-/// Só permite navegação cuja URL passe na validação estrita do núcleo.
-/// Na dúvida (sem ação, sem requisição, sem URI), nega.
 fn navigation_allowed(decision: &PolicyDecision) -> bool {
     decision
         .downcast_ref::<NavigationPolicyDecision>()
@@ -346,8 +691,6 @@ fn navigation_allowed(decision: &PolicyDecision) -> bool {
         .is_some_and(|uri| validate_navigation_url(&uri).is_ok())
 }
 
-/// Só deixa o WebKit usar respostas que ele sabe exibir. As demais, que
-/// normalmente virariam download, são ignoradas.
 fn response_displayable(decision: &PolicyDecision) -> bool {
     decision
         .downcast_ref::<ResponsePolicyDecision>()
