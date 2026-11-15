@@ -11,7 +11,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use opendoor_core::validate_navigation_url;
+use opendoor_core::{resolve_address_bar_input, validate_navigation_url};
 use webkit6::gtk::{self, glib, pango};
 use webkit6::prelude::*;
 use webkit6::{
@@ -20,7 +20,7 @@ use webkit6::{
 };
 
 const APP_ID: &str = "io.github.gbarr3t0.OpenDoor";
-const HINT: &str = "Digite um endereço http:// ou https:// e pressione Enter.";
+const HINT: &str = "Digite um endereço, como exemplo.org, e pressione Enter. Sem http:// ou https://, usa https://.";
 
 /// Widgets que precisam ser atualizados a partir de vários sinais.
 #[derive(Clone)]
@@ -77,7 +77,7 @@ fn build_ui(app: &gtk::Application) {
 
     let entry = gtk::Entry::builder()
         .hexpand(true)
-        .placeholder_text("https://exemplo.org")
+        .placeholder_text("exemplo.org")
         .input_purpose(gtk::InputPurpose::Url)
         .tooltip_text("Endereço")
         .build();
@@ -171,7 +171,7 @@ fn connect_controls(webview: &WebView, ui: &Ui) {
     let ui = ui.clone();
     let entry = ui.entry.clone();
     entry.connect_activate(
-        move |entry| match validate_navigation_url(entry.text().as_str()) {
+        move |entry| match resolve_address_bar_input(entry.text().as_str()) {
             Ok(url) => {
                 ui.set_status("Carregando…");
                 view.load_uri(url.as_str());

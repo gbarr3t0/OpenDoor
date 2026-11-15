@@ -5,4 +5,6 @@
 
 pub mod navigation;
 
-pub use navigation::{validate_navigation_url, NavigationError, MAX_URL_LEN};
+pub use navigation::{
+    resolve_address_bar_input, validate_navigation_url, NavigationError, MAX_URL_LEN,
+};
