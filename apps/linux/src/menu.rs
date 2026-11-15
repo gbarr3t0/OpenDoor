@@ -125,8 +125,9 @@ fn show_usage_window(parent: &gtk::ApplicationWindow) {
         let usage = sampler.sample();
         processes.set_text(&format!("Processos: {}", usage.processes));
         ram.set_text(&format!(
-            "Memória (RSS somado): {}",
-            format_kib(usage.rss_kib)
+            "Memória — RSS somado: {}; PSS aprox.: {}",
+            format_kib(usage.rss_kib),
+            format_kib(usage.pss_kib)
         ));
         match usage.cpu_percent {
             Some(percent) => cpu.set_text(&format!("CPU: {percent:.0}% (100% = um núcleo)")),

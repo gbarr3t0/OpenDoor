@@ -23,6 +23,8 @@ pub struct ProcStat {
 pub struct Usage {
     pub processes: usize,
     pub rss_kib: u64,
+    /// PSS do navegador: páginas compartilhadas são rateadas entre processos.
+    pub pss_kib: u64,
     /// `None` na primeira medição (precisa de duas amostras).
     pub cpu_percent: Option<f64>,
     /// Uso global da GPU, se o kernel expuser.
@@ -51,6 +53,14 @@ pub fn parse_stat(raw: &str) -> Option<ProcStat> {
 pub fn parse_vmrss_kib(status: &str) -> Option<u64> {
     status.lines().find_map(|line| {
         let value = line.strip_prefix("VmRSS:")?;
+        value.split_whitespace().next()?.parse().ok()
+    })
+}
+
+/// Lê PSS de `/proc/<pid>/smaps_rollup`, em KiB.
+pub fn parse_pss_kib(smaps_rollup: &str) -> Option<u64> {
+    smaps_rollup.lines().find_map(|line| {
+        let value = line.strip_prefix("Pss:")?;
         value.split_whitespace().next()?.parse().ok()
     })
 }
@@ -107,6 +117,13 @@ fn read_rss_kib(pid: u32) -> u64 {
         .unwrap_or(0)
 }
 
+fn read_pss_kib(pid: u32) -> u64 {
+    fs::read_to_string(format!("/proc/{pid}/smaps_rollup"))
+        .ok()
+        .and_then(|data| parse_pss_kib(&data))
+        .unwrap_or(0)
+}
+
 /// Uso global da GPU, quando o driver expõe `gpu_busy_percent` (comum em AMD).
 /// Em outros casos devolve `None`; não há forma genérica de medir.
 fn read_gpu_busy_percent() -> Option<u8> {
@@ -145,6 +162,7 @@ impl Sampler {
         let tree = collect_tree(self.root, &parents);
 
         let rss_kib = tree.iter().map(|&pid| read_rss_kib(pid)).sum();
+        let pss_kib = tree.iter().map(|&pid| read_pss_kib(pid)).sum();
         let total_ticks: u64 = tree
             .iter()
             .filter_map(|pid| stats.get(pid))
@@ -165,6 +183,7 @@ impl Sampler {
         Usage {
             processes: tree.len(),
             rss_kib,
+            pss_kib,
             cpu_percent,
             gpu_percent: read_gpu_busy_percent(),
         }
@@ -215,6 +234,19 @@ mod tests {
     #[test]
     fn parse_vmrss_is_none_without_vmrss() {
         assert_eq!(parse_vmrss_kib("Name:\tkthreadd\nState:\tS\n"), None);
+    }
+
+    #[test]
+    fn parse_pss_reads_kib() {
+        assert_eq!(
+            parse_pss_kib("Rss: 2048 kB\nPss: 1536 kB\nShared_Clean: 512 kB\n"),
+            Some(1536)
+        );
+    }
+
+    #[test]
+    fn parse_pss_is_none_without_pss() {
+        assert_eq!(parse_pss_kib("Rss: 2048 kB\n"), None);
     }
 
     #[test]

@@ -14,7 +14,9 @@ mod usage;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use opendoor_core::{resolve_address_bar_input, validate_navigation_url};
+use opendoor_core::{
+    build_duckduckgo_search_url, resolve_address_bar_input, validate_navigation_url,
+};
 use webkit6::gtk::{self, glib, pango};
 use webkit6::prelude::*;
 use webkit6::{
@@ -24,6 +26,7 @@ use webkit6::{
 
 const APP_ID: &str = "io.github.gbarr3t0.OpenDoor";
 const HINT: &str = "Digite um endereço, como exemplo.org, e pressione Enter. Sem http:// ou https://, usa https://.";
+const EASTER_EGG_HTML: &str = include_str!("../resources/index.html");
 
 /// Widgets que precisam ser atualizados a partir de vários sinais.
 #[derive(Clone)]
@@ -60,6 +63,9 @@ fn main() -> glib::ExitCode {
 }
 
 fn build_ui(app: &gtk::Application) {
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_application_prefer_dark_theme(true);
+    }
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("OpenDoor")
@@ -93,6 +99,11 @@ fn build_ui(app: &gtk::Application) {
         .build();
 
     let menu_button = menu::build_menu_button(&window);
+
+    for button in [&back, &forward, &reload, &stop] {
+        button.add_css_class("flat");
+        button.add_css_class("opendoor-tool");
+    }
 
     let progress = gtk::ProgressBar::new();
     progress.set_visible(false);
@@ -137,7 +148,6 @@ fn build_ui(app: &gtk::Application) {
     root.append(&toolbar);
     root.append(&progress);
     root.append(&webview);
-    root.append(&ui.status);
     window.set_child(Some(&root));
 
     connect_controls(&webview, &ui);
@@ -160,11 +170,8 @@ fn harden_settings(webview: &WebView) {
 }
 
 /// Ovo de Páscoa: só muda a mensagem de status; não navega nem envia nada.
-fn is_easter_egg(input: &str) -> bool {
-    matches!(
-        input.trim().to_lowercase().as_str(),
-        "toc toc" | "knock knock"
-    )
+fn is_easter_egg(_input: &str) -> bool {
+    false
 }
 
 /// Botões e barra de endereço.
@@ -187,13 +194,24 @@ fn connect_controls(webview: &WebView, ui: &Ui) {
     entry.connect_activate(move |entry| {
         let text = entry.text();
         if is_easter_egg(text.as_str()) {
-            ui.set_status("Toc, toc… ninguém atendeu: a porta já estava aberta. 🚪");
+            entry.set_text("");
+            ui.set_status("Página inicial do OpenDoor.");
+            view.load_html(EASTER_EGG_HTML, None);
             return;
         }
         match resolve_address_bar_input(text.as_str()) {
             Ok(url) => {
                 ui.set_status("Carregando…");
                 view.load_uri(url.as_str());
+            }
+            Err(opendoor_core::NavigationError::NotAnAddress) => {
+                match build_duckduckgo_search_url(text.as_str()) {
+                    Ok(search_url) => {
+                        ui.set_status("Buscando no DuckDuckGo…");
+                        view.load_uri(search_url.as_str());
+                    }
+                    Err(error) => ui.set_status(&error.to_string()),
+                }
             }
             Err(error) => ui.set_status(&error.to_string()),
         }
@@ -323,7 +341,7 @@ fn navigation_allowed(decision: &PolicyDecision) -> bool {
     decision
         .downcast_ref::<NavigationPolicyDecision>()
         .and_then(|navigation| navigation.navigation_action())
-        .and_then(|mut action| action.request())
+        .and_then(|action| action.request())
         .and_then(|request| request.uri())
         .is_some_and(|uri| validate_navigation_url(&uri).is_ok())
 }
