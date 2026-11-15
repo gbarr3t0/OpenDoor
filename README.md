@@ -17,8 +17,14 @@ Abra `apps/android` no Android Studio com Android Gradle Plugin 8.7.3 e SDK 35. 
 
 ## Linux
 
-Instale GTK 4 e WebKitGTK compatíveis com `webkit6`, então rode `cargo run -p opendoor-linux`. Verifique também `cargo fmt --all -- --check`, `cargo check --workspace --locked` e `cargo test --workspace --locked`. CI ainda não valida o binário GTK nem o app Android.
+Instale GTK 4 e WebKitGTK compatíveis com `webkit6`, então rode `cargo run --release -p opendoor-linux` (sem `--release` o app fica muito mais lento). Verifique também `cargo fmt --all -- --check`, `cargo check --workspace --locked` e `cargo test --workspace --locked`. CI ainda não valida o binário GTK nem o app Android.
 
 ## Segurança
 
-O motor de renderização é fornecido pela plataforma e não foi auditado pelo projeto. Downloads, permissões e pop-ups são bloqueados no protótipo Linux. Isso não equivale a uma auditoria de segurança. Ainda não há licença escolhida.
+O motor de renderização é fornecido pela plataforma e não foi auditado pelo projeto. Downloads e permissões são bloqueados no protótipo Linux. Janelas abertas sem clique do usuário também são bloqueadas, e links que pedem nova janela por clique abrem como nova aba. Isso não equivale a uma auditoria de segurança. Ainda não há licença escolhida.
+
+## Pesquisa e privacidade (protótipo Linux)
+
+- Ao abrir o app e ao abrir uma aba nova, nada é carregado: a aba começa em branco e nenhuma requisição é feita até você digitar um endereço.
+- A pesquisa pela barra de endereço vem **desligada**. Você pode ligá-la em Configurações escolhendo DuckDuckGo ou Bing; ao ligar, o texto digitado que não for um endereço é enviado ao provedor escolhido.
+- A sessão de rede é efêmera: cookies e cache não são gravados em disco. O código do OpenDoor não inclui telemetria; o comportamento de rede do motor WebKitGTK não foi auditado por nós.

@@ -17,7 +17,7 @@ pub struct BrowserTab {
 
 #[derive(Clone, Debug)]
 pub struct BrowserSettings {
-    pub search_provider: SearchProvider,
+    pub search: Option<SearchProvider>,
     pub javascript_enabled: bool,
     pub private_mode: bool,
 }
@@ -25,7 +25,7 @@ pub struct BrowserSettings {
 impl Default for BrowserSettings {
     fn default() -> Self {
         Self {
-            search_provider: SearchProvider::default(),
+            search: None,
             javascript_enabled: true,
             private_mode: false,
         }
