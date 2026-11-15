@@ -13,7 +13,9 @@ env:
 
 jobs:
   rust:
-    name: Rust (fmt, check, test)
+    # Valida apenas o núcleo. O app Linux (opendoor-linux) precisa de GTK 4 e
+    # WebKitGTK instalados e ainda não é compilado no CI.
+    name: Rust (fmt, check, test do núcleo)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,7 +29,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Verificação de compilação
-        run: cargo check --workspace --locked
+        run: cargo check --workspace --exclude opendoor-linux --locked
 
       - name: Testes
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --exclude opendoor-linux --locked
