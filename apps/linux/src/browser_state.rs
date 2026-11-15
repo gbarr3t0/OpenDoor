@@ -27,6 +27,7 @@ pub struct BrowserSettings {
     pub search_provider: SearchProvider,
     pub javascript_enabled: bool,
     pub private_mode: bool,
+    pub tor_mode: bool,
 }
 
 impl Default for BrowserSettings {
@@ -35,6 +36,7 @@ impl Default for BrowserSettings {
             search_provider: SearchProvider::DuckDuckGo,
             javascript_enabled: true,
             private_mode: false,
+            tor_mode: false,
         }
     }
 }
