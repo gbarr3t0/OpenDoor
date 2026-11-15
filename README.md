@@ -1,45 +1,34 @@
 # OpenDoor
 
-Navegador open-source **experimental**, em fase muito inicial, planejado para Linux e Android.
+Navegador experimental, ainda em desenvolvimento. **Não foi auditado e não deve ser usado para tarefas sensíveis.**
 
-> **Aviso:** este projeto não foi auditado e não deve ser usado para tarefas sensíveis. Ainda não há navegador funcional neste repositório.
+## Estado do projeto
 
-## Estado atual
-
-| Item | Estado |
+| Componente | Estado |
 | --- | --- |
-| `opendoor-core`: validação de URLs de navegação | Implementado, com testes unitários |
-| App Linux (GTK + WebKitGTK) | Não existe |
-| App Android (WebView) | Não existe |
-| Abas, favoritos, histórico, downloads | Não existem |
-| Listas de filtros / bloqueio de rastreadores | Não existem |
+| `opendoor-core` | Validação de URLs em Rust, com testes unitários |
+| App Linux (GTK + WebKitGTK) | Protótipo navegável; testar localmente antes de usar |
+| App Android (WebView) | Protótipo inicial adicionado; compilação e execução ainda não verificadas |
+| Abas, favoritos, histórico persistente e downloads | Ainda não implementados |
 
-Hoje o repositório contém apenas o núcleo em Rust. Não há janela, WebView nem navegação real.
+O app Android usa o WebView fornecido pelo sistema, não um motor próprio. No momento, seu validador de entrada está em Kotlin e ainda não chama o núcleo Rust; compartilhar o mesmo código entre plataformas continua pendente.
 
-## Objetivos do projeto
+## Funcionalidades do protótipo Android
 
-- Reutilizar os motores web das plataformas (WebKitGTK no Linux, Android WebView no Android), sem criar um motor próprio.
-- Manter a lógica compartilhada em Rust, independente de plataforma e de interface.
-- Privacidade por padrão: sem telemetria, sem envio automático de logs, sem sincronização no escopo inicial.
-- Medir o consumo de memória em cenários reais antes de fazer qualquer afirmação sobre ele.
+- Barra que abre endereços HTTP/HTTPS e pesquisa texto no DuckDuckGo.
+- Navegação voltar/avançar/recarregar e indicador de carregamento.
+- HTTP sem TLS bloqueado por padrão no manifesto; erros de certificado TLS são sempre cancelados.
+- Acesso a arquivos e conteúdo local desativado; conteúdo misto bloqueado.
+- Pop-ups, permissões e downloads bloqueados (não há fluxos de consentimento/download implementados).
+- Cookies desativados e cache/formulários limpos na inicialização; isso não substitui uma auditoria de armazenamento do WebView.
 
-Estes são objetivos, não resultados. Nada disso foi medido ou demonstrado ainda.
+Enviar uma pesquisa transmite o texto ao DuckDuckGo por uma URL pública. Não é uma API de resultados nem um proxy privado.
 
-## O que o núcleo faz
+## Compilar e testar
 
-`crates/opendoor-core` valida endereços digitados. A função `validate_navigation_url` aceita apenas:
+### Núcleo Rust e Linux
 
-- URLs absolutas `http` e `https`, com host;
-- sem usuário ou senha embutidos;
-- sem caracteres de controle e com no máximo 2048 bytes (limite provisório).
-
-Esquemas como `javascript:`, `file:`, `data:` e `about:` são rejeitados. Texto sem esquema, como `example.com`, também é rejeitado, e nada é enviado a um serviço de pesquisa.
-
-O núcleo **não é um motor web** e não depende de GTK, Android ou WebKitGTK.
-
-## Como compilar e testar
-
-Requisito: toolchain Rust (https://rustup.rs). A versão mínima do Rust ainda não foi definida.
+Requer Rust e, para o app Linux, GTK 4.10+ e WebKitGTK compatível.
 
 ```bash
 cargo fmt --all -- --check
@@ -47,23 +36,21 @@ cargo check --workspace
 cargo test --workspace
 ```
 
-## Verificações realizadas
+### Android
 
-- Testes unitários do núcleo (12 testes): executados localmente em Arch Linux (rolling) com rustc 1.99.1.
-- CI no GitHub (fmt, check, test em `ubuntu-latest`): passou no commit `6c8c82a`. Veja a aba Actions para execuções mais recentes.
-- Linux GTK/WebKitGTK, Android, outras distribuições e aparelhos: **não testados**, pois ainda não existem.
+Requer JDK 11+, Android SDK Platform 35 e Gradle 8.9+ instalado. A partir da raiz:
 
-## Dependências
+```bash
+gradle -p android :app:assembleDebug
+gradle -p android :app:installDebug
+```
 
-- [`url`](https://crates.io/crates/url) (validação conforme o padrão WHATWG). A licença do crate e as de suas dependências indiretas ainda precisam ser revisadas.
+O alvo mínimo é Android 8 (API 26). O protótipo Android ainda não foi compilado ou testado em dispositivo/emulador neste projeto.
 
-## Licença
+## Privacidade e segurança
 
-Ainda não foi escolhida. Não há arquivo `LICENSE`, então não presuma permissão de uso ou redistribuição.
-
-## Segurança e privacidade
-
-- Não use este projeto para tarefas sensíveis.
-- Segurança em navegadores depende de atualizações do motor web, que são responsabilidade da plataforma e do sistema.
-- Não há telemetria nem envio automático de dados.
-- Ainda não existe um canal formal para relato de vulnerabilidades.
+- Sem telemetria, sincronização ou envio automático de logs implementados.
+- O site visitado ainda recebe as requisições normais do navegador; o WebView é mantido pelo sistema Android.
+- A busca envia a consulta ao DuckDuckGo quando o usuário a submete.
+- Não use para tarefas sensíveis. A segurança de um navegador também depende de atualizações da plataforma e do motor web.
+- A licença do projeto ainda não foi definida.
