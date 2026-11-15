@@ -8,6 +8,9 @@
 //! * Pop-ups e pedidos de permissão são negados.
 //! * Conteúdo que o WebKit não exibe é bloqueado em vez de virar download.
 
+mod menu;
+mod usage;
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -57,6 +60,13 @@ fn main() -> glib::ExitCode {
 }
 
 fn build_ui(app: &gtk::Application) {
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title("OpenDoor")
+        .default_width(1000)
+        .default_height(700)
+        .build();
+
     // Sessão efêmera: sem cookies, cache ou histórico persistentes.
     let session = NetworkSession::new_ephemeral();
     let webview = WebView::builder()
@@ -81,6 +91,8 @@ fn build_ui(app: &gtk::Application) {
         .input_purpose(gtk::InputPurpose::Url)
         .tooltip_text("Endereço")
         .build();
+
+    let menu_button = menu::build_menu_button(&window);
 
     let progress = gtk::ProgressBar::new();
     progress.set_visible(false);
@@ -119,20 +131,14 @@ fn build_ui(app: &gtk::Application) {
     toolbar.append(&reload);
     toolbar.append(&stop);
     toolbar.append(&entry);
+    toolbar.append(&menu_button);
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.append(&toolbar);
     root.append(&progress);
     root.append(&webview);
     root.append(&ui.status);
-
-    let window = gtk::ApplicationWindow::builder()
-        .application(app)
-        .title("OpenDoor")
-        .default_width(1000)
-        .default_height(700)
-        .child(&root)
-        .build();
+    window.set_child(Some(&root));
 
     connect_controls(&webview, &ui);
     connect_security_handlers(&webview, &ui);
@@ -153,6 +159,14 @@ fn harden_settings(webview: &WebView) {
     }
 }
 
+/// Ovo de Páscoa: só muda a mensagem de status; não navega nem envia nada.
+fn is_easter_egg(input: &str) -> bool {
+    matches!(
+        input.trim().to_lowercase().as_str(),
+        "toc toc" | "knock knock"
+    )
+}
+
 /// Botões e barra de endereço.
 fn connect_controls(webview: &WebView, ui: &Ui) {
     let view = webview.clone();
@@ -170,15 +184,20 @@ fn connect_controls(webview: &WebView, ui: &Ui) {
     let view = webview.clone();
     let ui = ui.clone();
     let entry = ui.entry.clone();
-    entry.connect_activate(
-        move |entry| match resolve_address_bar_input(entry.text().as_str()) {
+    entry.connect_activate(move |entry| {
+        let text = entry.text();
+        if is_easter_egg(text.as_str()) {
+            ui.set_status("Toc, toc… ninguém atendeu: a porta já estava aberta. 🚪");
+            return;
+        }
+        match resolve_address_bar_input(text.as_str()) {
             Ok(url) => {
                 ui.set_status("Carregando…");
                 view.load_uri(url.as_str());
             }
             Err(error) => ui.set_status(&error.to_string()),
-        },
-    );
+        }
+    });
 }
 
 /// Políticas de navegação, permissões, pop-ups e erros de certificado.
@@ -298,13 +317,13 @@ fn connect_status_handlers(webview: &WebView, ui: &Ui, window: &gtk::Application
     });
 }
 
-/// Só permite navegação cuja URL passe na validação do núcleo.
+/// Só permite navegação cuja URL passe na validação estrita do núcleo.
 /// Na dúvida (sem ação, sem requisição, sem URI), nega.
 fn navigation_allowed(decision: &PolicyDecision) -> bool {
     decision
         .downcast_ref::<NavigationPolicyDecision>()
         .and_then(|navigation| navigation.navigation_action())
-        .and_then(|action| action.request())
+        .and_then(|mut action| action.request())
         .and_then(|request| request.uri())
         .is_some_and(|uri| validate_navigation_url(&uri).is_ok())
 }
