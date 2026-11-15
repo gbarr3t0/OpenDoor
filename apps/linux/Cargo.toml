@@ -1,0 +1,18 @@
+[package]
+name = "opendoor-linux"
+description = "Protótipo Linux do OpenDoor: janela GTK 4 com WebView do WebKitGTK (experimental)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+opendoor-core = { path = "../../crates/opendoor-core" }
+webkit6 = "0.6"
+# Contorno provisório: o webkit6 0.6.1 usa `gtk::Accessible`, que o gtk4 0.11.x
+# só expõe com a feature v4_10, e o webkit6 não a habilita. Isso fixa GTK >= 4.10
+# como requisito mínimo de runtime (sua máquina tem 4.24.1).
+gtk4 = { version = "0.11", features = ["v4_10"] }
+
+[lints]
+workspace = true

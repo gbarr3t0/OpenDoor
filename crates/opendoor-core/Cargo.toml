@@ -1,0 +1,13 @@
+[package]
+name = "opendoor-core"
+description = "Lógica compartilhada e independente de plataforma do OpenDoor (não é um motor web)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+url = "2"
+
+[lints]
+workspace = true

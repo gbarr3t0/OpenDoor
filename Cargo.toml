@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["crates/opendoor-core", "apps/linux"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+repository = "https://github.com/gbarr3t0/OpenDoor"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
